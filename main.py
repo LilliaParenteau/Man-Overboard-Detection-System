@@ -1,4 +1,5 @@
 import time
+import winsound
 import cv2
 import tkinter as tk
 from tkinter import filedialog, messagebox
@@ -6,6 +7,7 @@ from tkinter import filedialog, messagebox
 from detector import PersonDetector
 from tracker import PersonTracker
 from boundary import BoundaryDetector
+from incidents import save_incident_snapshot
 
 
 def select_video_source():
@@ -56,6 +58,7 @@ def main():
     incident_count = 0
     alert_until = 0
     alert_message = ""
+    evidence_message = ""
 
     try:
         if not capture.isOpened():
@@ -90,6 +93,15 @@ def main():
 
                 ids = ", ".join(str(i) for i in crossings)
                 alert_message = f"POTENTIAL OVERBOARD: Person {ids}"
+                evidence_message = ""
+
+                try:
+                    winsound.PlaySound(
+                        "SystemExclamation",
+                        winsound.SND_ALIAS | winsound.SND_ASYNC
+                    )
+                except RuntimeError as error:
+                    print(f"Unable to play alarm: {error}")
 
             for track_id, detection in tracked_people:
                 x1, y1, x2, y2, confidence = detection
@@ -154,6 +166,35 @@ def main():
                     (10, 110),
                     cv2.FONT_HERSHEY_SIMPLEX,
                     0.6, (0, 0, 255), 2
+                )
+
+            if crossings:
+                saved_count = 0
+
+                for track_id in crossings:
+                    try:
+                        path = save_incident_snapshot(
+                            frame, track_id
+                        )
+
+                        saved_count += 1
+                        print(f"Incident screenshot saved: {path}")
+
+                    except (OSError, cv2.error) as error:
+                        print(f"Unable to save screenshot: {error}")
+
+                evidence_message = (
+                    f"Screenshots saved: "
+                    f"{saved_count}/{len(crossings)}"
+                )
+
+            if evidence_message:
+                cv2.putText(
+                    frame,
+                    evidence_message,
+                    (10, 135),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.5, (255, 255, 255), 2
                 )
 
             cv2.putText(
