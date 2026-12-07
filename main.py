@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 
 from detector import PersonDetector
+from tracker import PersonTracker
 
 
 def select_video_source():
@@ -45,6 +46,7 @@ def main():
         return
 
     detector = PersonDetector()
+    tracker = PersonTracker()
     capture = cv2.VideoCapture(source)
     window_name = "Man Overboard Detection"
 
@@ -69,15 +71,19 @@ def main():
                 print("Video ended or frame unavailable.")
                 break
 
+            height, width = frame.shape[:2]
             people = detector.detect(frame)
+            tracked_people = tracker.update(people, width, height)
 
-            for x1, y1, x2, y2, confidence in people:
+            for track_id, detection in tracked_people:
+                x1, y1, x2, y2, confidence = detection
+
                 cv2.rectangle(
                     frame, (x1, y1), (x2, y2),
                     (0, 255, 0), 2
                 )
 
-                label = f"Person: {confidence:.0%}"
+                label = f"Person {track_id}: {confidence:.0%}"
 
                 cv2.putText(
                     frame, label,
@@ -88,7 +94,7 @@ def main():
 
             cv2.putText(
                 frame,
-                f"People detected: {len(people)}",
+                f"People detected: {len(tracked_people)}",
                 (10, 30),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.7, (0, 255, 0), 2
