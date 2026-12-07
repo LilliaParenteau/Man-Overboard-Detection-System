@@ -5,6 +5,7 @@ from tkinter import filedialog, messagebox
 
 from detector import PersonDetector
 from tracker import PersonTracker
+from boundary import BoundaryDetector
 
 
 def select_video_source():
@@ -47,8 +48,14 @@ def main():
 
     detector = PersonDetector()
     tracker = PersonTracker()
+    boundary = BoundaryDetector()
+
     capture = cv2.VideoCapture(source)
     window_name = "Man Overboard Detection"
+
+    incident_count = 0
+    alert_until = 0
+    alert_message = ""
 
     try:
         if not capture.isOpened():
@@ -72,15 +79,29 @@ def main():
                 break
 
             height, width = frame.shape[:2]
+
             people = detector.detect(frame)
             tracked_people = tracker.update(people, width, height)
+            crossings = boundary.update(tracked_people, width)
+
+            if crossings:
+                incident_count += len(crossings)
+                alert_until = time.monotonic() + 3
+
+                ids = ", ".join(str(i) for i in crossings)
+                alert_message = f"POTENTIAL OVERBOARD: Person {ids}"
 
             for track_id, detection in tracked_people:
                 x1, y1, x2, y2, confidence = detection
 
+                color = (
+                    (0, 0, 255)
+                    if track_id in crossings
+                    else (0, 255, 0)
+                )
+
                 cv2.rectangle(
-                    frame, (x1, y1), (x2, y2),
-                    (0, 255, 0), 2
+                    frame, (x1, y1), (x2, y2), color, 2
                 )
 
                 label = f"Person {track_id}: {confidence:.0%}"
@@ -89,15 +110,58 @@ def main():
                     frame, label,
                     (x1, max(20, y1 - 10)),
                     cv2.FONT_HERSHEY_SIMPLEX,
-                    0.5, (0, 255, 0), 2
+                    0.5, color, 2
                 )
+
+            boundary_x = int(width * boundary.position)
+
+            cv2.line(
+                frame,
+                (boundary_x, 0),
+                (boundary_x, height - 1),
+                (0, 255, 255),
+                2
+            )
 
             cv2.putText(
                 frame,
                 f"People detected: {len(tracked_people)}",
                 (10, 30),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.7, (0, 255, 0), 2
+                0.6, (0, 255, 0), 2
+            )
+
+            cv2.putText(
+                frame,
+                f"Potential incidents: {incident_count}",
+                (10, 55),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.6, (255, 255, 255), 2
+            )
+
+            cv2.putText(
+                frame,
+                f"Overboard direction: {boundary.direction}",
+                (10, 80),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.6, (0, 255, 255), 2
+            )
+
+            if time.monotonic() < alert_until:
+                cv2.putText(
+                    frame,
+                    alert_message,
+                    (10, 110),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.6, (0, 0, 255), 2
+                )
+
+            cv2.putText(
+                frame,
+                "A/D: Move boundary | R: Reverse | Q: Quit",
+                (10, height - 15),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.5, (255, 255, 255), 1
             )
 
             cv2.imshow(window_name, frame)
@@ -105,8 +169,32 @@ def main():
             elapsed = time.perf_counter() - start_time
             delay = max(1, int((frame_interval - elapsed) * 1000))
 
-            if cv2.waitKey(delay) & 0xFF == ord("q"):
+            key = cv2.waitKey(delay) & 0xFF
+
+            if key == ord("q"):
                 break
+
+            elif key == ord("a"):
+                boundary = BoundaryDetector(
+                    max(0.1, boundary.position - 0.05),
+                    boundary.direction
+                )
+
+            elif key == ord("d"):
+                boundary = BoundaryDetector(
+                    min(0.9, boundary.position + 0.05),
+                    boundary.direction
+                )
+
+            elif key == ord("r"):
+                direction = (
+                    "left" if boundary.direction == "right"
+                    else "right"
+                )
+
+                boundary = BoundaryDetector(
+                    boundary.position, direction
+                )
 
             try:
                 if cv2.getWindowProperty(
