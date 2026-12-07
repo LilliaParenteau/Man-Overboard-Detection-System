@@ -1,7 +1,9 @@
+import time
 import cv2
-import numpy as np
 import tkinter as tk
 from tkinter import filedialog, messagebox
+
+from detector import PersonDetector
 
 
 def select_video_source():
@@ -37,38 +39,65 @@ def select_video_source():
 
 
 def main():
-    print("OpenCV version:", cv2.__version__)
-    print("NumPy version:", np.__version__)
-
     source = select_video_source()
 
     if source is None:
         return
 
+    detector = PersonDetector()
     capture = cv2.VideoCapture(source)
-    window_name = "Video Preview"
+    window_name = "Man Overboard Detection"
 
     try:
         if not capture.isOpened():
             print("Unable to open video source.")
             return
 
-        delay = 1
+        frame_interval = 0
 
         if isinstance(source, str):
             fps = capture.get(cv2.CAP_PROP_FPS)
 
             if fps > 0:
-                delay = max(1, int(1000 / fps))
+                frame_interval = 1 / fps
 
         while True:
+            start_time = time.perf_counter()
             success, frame = capture.read()
 
             if not success:
                 print("Video ended or frame unavailable.")
                 break
 
+            people = detector.detect(frame)
+
+            for x1, y1, x2, y2, confidence in people:
+                cv2.rectangle(
+                    frame, (x1, y1), (x2, y2),
+                    (0, 255, 0), 2
+                )
+
+                label = f"Person: {confidence:.0%}"
+
+                cv2.putText(
+                    frame, label,
+                    (x1, max(20, y1 - 10)),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.5, (0, 255, 0), 2
+                )
+
+            cv2.putText(
+                frame,
+                f"People detected: {len(people)}",
+                (10, 30),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.7, (0, 255, 0), 2
+            )
+
             cv2.imshow(window_name, frame)
+
+            elapsed = time.perf_counter() - start_time
+            delay = max(1, int((frame_interval - elapsed) * 1000))
 
             if cv2.waitKey(delay) & 0xFF == ord("q"):
                 break
