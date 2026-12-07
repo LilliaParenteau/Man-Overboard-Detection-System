@@ -1,4 +1,5 @@
 import time
+import sqlite3
 import winsound
 import cv2
 import tkinter as tk
@@ -8,6 +9,7 @@ from detector import PersonDetector
 from tracker import PersonTracker
 from boundary import BoundaryDetector
 from incidents import save_incident_snapshot
+from database import IncidentDatabase
 
 
 def select_video_source():
@@ -48,12 +50,26 @@ def main():
     if source is None:
         return
 
+    try:
+        database = IncidentDatabase()
+    except (OSError, sqlite3.Error) as error:
+        messagebox.showerror(
+            "Database Error",
+            f"Unable to initialize incident database: {error}"
+        )
+        return
+
     detector = PersonDetector()
     tracker = PersonTracker()
     boundary = BoundaryDetector()
 
     capture = cv2.VideoCapture(source)
     window_name = "Man Overboard Detection"
+
+    source_type = (
+        "Recorded video" if isinstance(source, str)
+        else "Webcam"
+    )
 
     incident_count = 0
     alert_until = 0
@@ -170,22 +186,47 @@ def main():
 
             if crossings:
                 saved_count = 0
+                logged_count = 0
 
-                for track_id in crossings:
+                for track_id, detection in tracked_people:
+                    if track_id not in crossings:
+                        continue
+
+                    screenshot_filename = None
+
                     try:
                         path = save_incident_snapshot(
                             frame, track_id
                         )
 
+                        screenshot_filename = path.name
                         saved_count += 1
+
                         print(f"Incident screenshot saved: {path}")
 
                     except (OSError, cv2.error) as error:
                         print(f"Unable to save screenshot: {error}")
 
+                    try:
+                        incident_id = database.add_incident(
+                            track_id=track_id,
+                            source=source_type,
+                            direction=boundary.direction,
+                            boundary_position=boundary.position,
+                            confidence=detection[4],
+                            screenshot_filename=screenshot_filename
+                        )
+
+                        logged_count += 1
+
+                        print(f"Incident #{incident_id} recorded.")
+
+                    except sqlite3.Error as error:
+                        print(f"Unable to record incident: {error}")
+
                 evidence_message = (
-                    f"Screenshots saved: "
-                    f"{saved_count}/{len(crossings)}"
+                    f"Screenshots: {saved_count}/{len(crossings)}"
+                    f" | Logged: {logged_count}/{len(crossings)}"
                 )
 
             if evidence_message:
