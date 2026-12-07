@@ -1,0 +1,219 @@
+import os
+import sqlite3
+import tkinter as tk
+from tkinter import ttk, messagebox
+from pathlib import Path
+
+from database import IncidentDatabase
+from incidents import get_incident_directory
+
+
+class IncidentHistory(ttk.Frame):
+    def __init__(self, parent, database):
+        super().__init__(parent, padding=12)
+
+        self.database = database
+        self.records = {}
+
+        ttk.Label(
+            self,
+            text="Incident History",
+            font=("Segoe UI", 18, "bold")
+        ).pack(anchor="w")
+
+        ttk.Label(
+            self,
+            text="Previously recorded potential overboard incidents"
+        ).pack(anchor="w", pady=(0, 10))
+
+        controls = ttk.Frame(self)
+        controls.pack(fill="x", pady=(0, 10))
+
+        ttk.Button(
+            controls,
+            text="Refresh",
+            command=self.refresh
+        ).pack(side="left", padx=(0, 5))
+
+        ttk.Button(
+            controls,
+            text="Open Screenshot",
+            command=self.open_screenshot
+        ).pack(side="left")
+
+        table_frame = ttk.Frame(self)
+        table_frame.pack(fill="both", expand=True)
+
+        table_frame.columnconfigure(0, weight=1)
+        table_frame.rowconfigure(0, weight=1)
+
+        columns = (
+            "id", "timestamp", "track_id", "source",
+            "direction", "boundary", "confidence", "screenshot"
+        )
+
+        self.table = ttk.Treeview(
+            table_frame,
+            columns=columns,
+            show="headings",
+            selectmode="browse"
+        )
+
+        headings = [
+            ("id", "Incident ID", 80),
+            ("timestamp", "Date and Time (UTC)", 180),
+            ("track_id", "Track ID", 75),
+            ("source", "Source", 120),
+            ("direction", "Direction", 85),
+            ("boundary", "Boundary", 85),
+            ("confidence", "Confidence", 90),
+            ("screenshot", "Screenshot", 100)
+        ]
+
+        for column, title, width in headings:
+            self.table.heading(column, text=title)
+            self.table.column(
+                column, width=width, anchor="center"
+            )
+
+        vertical_scroll = ttk.Scrollbar(
+            table_frame,
+            orient="vertical",
+            command=self.table.yview
+        )
+
+        horizontal_scroll = ttk.Scrollbar(
+            table_frame,
+            orient="horizontal",
+            command=self.table.xview
+        )
+
+        self.table.configure(
+            yscrollcommand=vertical_scroll.set,
+            xscrollcommand=horizontal_scroll.set
+        )
+
+        self.table.grid(row=0, column=0, sticky="nsew")
+        vertical_scroll.grid(row=0, column=1, sticky="ns")
+        horizontal_scroll.grid(row=1, column=0, sticky="ew")
+
+        self.status = tk.StringVar()
+
+        ttk.Label(
+            self, textvariable=self.status
+        ).pack(anchor="w", pady=(10, 0))
+
+        self.refresh()
+
+    def refresh(self):
+        try:
+            records = self.database.get_incidents()
+
+        except sqlite3.Error as error:
+            messagebox.showerror("Database Error", str(error))
+            return
+
+        for item in self.table.get_children():
+            self.table.delete(item)
+
+        self.records.clear()
+
+        for record in records:
+            item_id = str(record["id"])
+            self.records[item_id] = record
+
+            filename = record["screenshot_filename"]
+
+            if not filename:
+                screenshot_status = "Not saved"
+            elif self.get_screenshot_path(filename) is None:
+                screenshot_status = "Missing"
+            else:
+                screenshot_status = "Available"
+
+            self.table.insert(
+                "", "end", iid=item_id,
+                values=(
+                    record["id"],
+                    record["timestamp"][:19].replace("T", " "),
+                    record["track_id"],
+                    record["source"],
+                    record["direction"].title(),
+                    f'{record["boundary_position"]:.0%}',
+                    f'{record["confidence"]:.0%}',
+                    screenshot_status
+                )
+            )
+
+        self.status.set(
+            f"Total recorded incidents: {len(records)}"
+            " | Track IDs are session-specific"
+        )
+
+    def get_screenshot_path(self, filename):
+        if not filename or Path(filename).name != filename:
+            return None
+
+        try:
+            directory = get_incident_directory().resolve()
+            path = (directory / filename).resolve()
+
+            if (
+                path.parent == directory
+                and path.suffix.lower() == ".jpg"
+                and path.is_file()
+            ):
+                return path
+
+        except (OSError, RuntimeError):
+            pass
+
+        return None
+
+    def open_screenshot(self):
+        selected = self.table.selection()
+
+        if not selected:
+            messagebox.showinfo(
+                "Incident History",
+                "Select an incident first."
+            )
+            return
+
+        record = self.records[selected[0]]
+
+        path = self.get_screenshot_path(
+            record["screenshot_filename"]
+        )
+
+        if path is None:
+            messagebox.showinfo(
+                "Screenshot Unavailable",
+                "The screenshot was not saved or no longer exists."
+            )
+            return
+
+        try:
+            os.startfile(str(path))
+
+        except OSError as error:
+            messagebox.showerror("Screenshot Error", str(error))
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    root.title("Incident History")
+    root.geometry("1050x450")
+    root.minsize(650, 300)
+
+    try:
+        database = IncidentDatabase()
+        IncidentHistory(root, database).pack(
+            fill="both", expand=True
+        )
+
+    except (OSError, sqlite3.Error) as error:
+        messagebox.showerror("Database Error", str(error))
+        root.destroy()
+    else:
+        root.mainloop()

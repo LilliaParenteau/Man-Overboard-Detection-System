@@ -16,7 +16,7 @@ class PersonDetector:
 
         self.model = NanoDet(
             modelPath=str(model_path),
-            prob_threshold=0.45,
+            prob_threshold=0.50,
             backend_id=cv2.dnn.DNN_BACKEND_OPENCV,
             target_id=cv2.dnn.DNN_TARGET_CPU
         )

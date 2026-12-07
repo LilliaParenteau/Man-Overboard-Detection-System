@@ -12,14 +12,12 @@ class TestBoundaryDetector(unittest.TestCase):
 
     def test_detects_right_crossing(self):
         self.boundary.update([self.left], 100)
-
         result = self.boundary.update([self.right], 100)
 
         self.assertEqual(result, [1])
 
     def test_ignores_opposite_direction(self):
         self.boundary.update([self.right], 100)
-
         result = self.boundary.update([self.left], 100)
 
         self.assertEqual(result, [])
@@ -27,7 +25,6 @@ class TestBoundaryDetector(unittest.TestCase):
     def test_reversed_direction(self):
         boundary = BoundaryDetector(direction="left")
         boundary.update([self.right], 100)
-
         result = boundary.update([self.left], 100)
 
         self.assertEqual(result, [1])
@@ -35,7 +32,6 @@ class TestBoundaryDetector(unittest.TestCase):
     def test_prevents_repeated_alerts(self):
         self.boundary.update([self.left], 100)
         self.boundary.update([self.right], 100)
-
         result = self.boundary.update([self.right], 100)
 
         self.assertEqual(result, [])
@@ -54,9 +50,21 @@ class TestBoundaryDetector(unittest.TestCase):
         result = self.boundary.update([self.right], 100)
         self.assertEqual(result, [1])
 
-    def test_missing_person(self):
+    def test_brief_detection_loss(self):
         self.boundary.update([self.left], 100)
-        self.boundary.update([], 100)
+
+        for _ in range(3):
+            self.boundary.update([], 100)
+
+        result = self.boundary.update([self.right], 100)
+
+        self.assertEqual(result, [1])
+
+    def test_expired_boundary_history(self):
+        self.boundary.update([self.left], 100)
+
+        for _ in range(11):
+            self.boundary.update([], 100)
 
         result = self.boundary.update([self.right], 100)
 
@@ -73,6 +81,16 @@ class TestBoundaryDetector(unittest.TestCase):
         )
 
         self.assertEqual(result, [1, 2])
+
+    def test_repeated_crossings(self):
+        self.boundary.update([self.left], 100)
+
+        for _ in range(3):
+            result = self.boundary.update([self.right], 100)
+            self.assertEqual(result, [1])
+
+            result = self.boundary.update([self.left], 100)
+            self.assertEqual(result, [])
 
 
 if __name__ == "__main__":
