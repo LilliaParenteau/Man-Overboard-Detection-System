@@ -2,6 +2,8 @@ import time
 import math
 import sqlite3
 import winsound
+from collections import deque
+
 import cv2
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
@@ -38,10 +40,11 @@ class MonitoringApp:
 
         self.incident_count = 0
         self.alerted_tracks = {}
+        self.pending_alerts = deque()
 
         self.root.title("Man Overboard Detection System")
-        self.root.geometry("950x680")
-        self.root.minsize(780, 520)
+        self.root.geometry("950x700")
+        self.root.minsize(780, 550)
 
         self.status = tk.StringVar(value="Ready")
         self.people_count = tk.StringVar(
@@ -58,6 +61,8 @@ class MonitoringApp:
         self.evidence_text = tk.StringVar(
             value="No incidents recorded this session"
         )
+
+        self.save_camera_screenshots = tk.BooleanVar(value=False)
 
         self.build_interface()
         self.update_boundary_text()
@@ -203,7 +208,7 @@ class MonitoringApp:
         self.acknowledge_button = ttk.Button(
             alert_frame,
             text="Acknowledge Alert",
-            command=self.clear_alert,
+            command=self.acknowledge_alert,
             state="disabled"
         )
         self.acknowledge_button.pack(
@@ -254,10 +259,26 @@ class MonitoringApp:
             row=7, column=0, sticky="ew"
         )
 
+        privacy_controls = ttk.Frame(container)
+        privacy_controls.grid(
+            row=8, column=0, sticky="ew", pady=(6, 0)
+        )
+
+        ttk.Checkbutton(
+            privacy_controls,
+            text="Save camera/video incident screenshots",
+            variable=self.save_camera_screenshots
+        ).pack(side="left")
+
+        ttk.Label(
+            privacy_controls,
+            text="Demo screenshots are always saved"
+        ).pack(side="right")
+
         ttk.Label(
             container,
             textvariable=self.evidence_text
-        ).grid(row=8, column=0, sticky="w", pady=(6, 0))
+        ).grid(row=9, column=0, sticky="w", pady=(6, 0))
 
     def open_history(self):
         if (
@@ -311,6 +332,14 @@ class MonitoringApp:
         if self.capture is not None:
             return
 
+        if self.pending_alerts:
+            messagebox.showinfo(
+                "Unacknowledged Alerts",
+                "Acknowledge the remaining alerts before starting "
+                "a new monitoring session."
+            )
+            return
+
         self.frame_interval = 0
 
         if isinstance(source, DemoSource):
@@ -362,7 +391,8 @@ class MonitoringApp:
         )
 
         self.incident_count = 0
-        self.clear_alert()
+        self.alerted_tracks.clear()
+        self.refresh_alert()
 
         self.incident_total.set("Potential incidents: 0")
         self.evidence_text.set(
@@ -541,27 +571,17 @@ class MonitoringApp:
                 0.7, (0, 0, 255), 2
             )
 
+    def should_save_snapshot(self):
+        return (
+            self.source_type == "Simulation"
+            or self.save_camera_screenshots.get()
+        )
+
     def record_incidents(self, frame, tracked_people, crossings):
         self.incident_count += len(crossings)
 
-        ids = ", ".join(str(i) for i in crossings)
-
-        warning = (
-            "SIMULATED OVERBOARD"
-            if self.source_type == "Simulation"
-            else "POTENTIAL OVERBOARD"
-        )
-
-        self.alert_text.set(
-            f"{warning}: Track ID {ids}"
-        )
-
-        self.alert_label.configure(
-            background="#b71c1c",
-            foreground="white"
-        )
-
-        self.acknowledge_button.configure(state="normal")
+        self.pending_alerts.extend(crossings)
+        self.refresh_alert()
 
         self.incident_total.set(
             f"Potential incidents: {self.incident_count}"
@@ -579,6 +599,7 @@ class MonitoringApp:
             print(f"Unable to play alarm: {error}")
             sound_failed = True
 
+        save_screenshots = self.should_save_snapshot()
         saved_count = 0
         logged_count = 0
 
@@ -588,16 +609,17 @@ class MonitoringApp:
 
             screenshot_filename = None
 
-            try:
-                path = save_incident_snapshot(
-                    frame, track_id
-                )
+            if save_screenshots:
+                try:
+                    path = save_incident_snapshot(
+                        frame, track_id
+                    )
 
-                screenshot_filename = path.name
-                saved_count += 1
+                    screenshot_filename = path.name
+                    saved_count += 1
 
-            except (OSError, cv2.error) as error:
-                print(f"Unable to save screenshot: {error}")
+                except (OSError, cv2.error) as error:
+                    print(f"Unable to save screenshot: {error}")
 
             try:
                 self.database.add_incident(
@@ -614,8 +636,14 @@ class MonitoringApp:
             except sqlite3.Error as error:
                 print(f"Unable to record incident: {error}")
 
-        message = (
-            f"Screenshots: {saved_count}/{len(crossings)}"
+        if save_screenshots:
+            message = (
+                f"Screenshots: {saved_count}/{len(crossings)}"
+            )
+        else:
+            message = "Screenshots: disabled"
+
+        message += (
             f" | Logged: {logged_count}/{len(crossings)}"
         )
 
@@ -711,17 +739,39 @@ class MonitoringApp:
             self.negative_button.configure(text="Move Left")
             self.positive_button.configure(text="Move Right")
 
-    def clear_alert(self):
-        self.alerted_tracks.clear()
+    def refresh_alert(self):
+        if self.pending_alerts:
+            warning = (
+                "SIMULATED OVERBOARD"
+                if self.source_type == "Simulation"
+                else "POTENTIAL OVERBOARD"
+            )
 
-        self.alert_text.set("No unacknowledged alerts")
+            self.alert_text.set(
+                f"{warning}: Track ID {self.pending_alerts[0]}"
+                f" | Pending: {len(self.pending_alerts)}"
+            )
 
-        self.alert_label.configure(
-            background="#e6f2e8",
-            foreground="#287a38"
-        )
+            self.alert_label.configure(
+                background="#b71c1c", foreground="white"
+            )
 
-        self.acknowledge_button.configure(state="disabled")
+            self.acknowledge_button.configure(state="normal")
+
+        else:
+            self.alert_text.set("No unacknowledged alerts")
+
+            self.alert_label.configure(
+                background="#e6f2e8", foreground="#287a38"
+            )
+
+            self.acknowledge_button.configure(state="disabled")
+
+    def acknowledge_alert(self):
+        if self.pending_alerts:
+            self.pending_alerts.popleft()
+
+        self.refresh_alert()
 
     def stop(self, message="Monitoring stopped"):
         if self.after_id is not None:
