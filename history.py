@@ -66,7 +66,7 @@ class IncidentHistory(ttk.Frame):
             ("source", "Source", 120),
             ("direction", "Direction", 85),
             ("boundary", "Boundary", 85),
-            ("confidence", "Confidence", 90),
+            ("confidence", "Confidence", 100),
             ("screenshot", "Screenshot", 100)
         ]
 
@@ -118,6 +118,8 @@ class IncidentHistory(ttk.Frame):
 
         self.records.clear()
 
+        simulation_count = 0
+
         for record in records:
             item_id = str(record["id"])
             self.records[item_id] = record
@@ -131,6 +133,12 @@ class IncidentHistory(ttk.Frame):
             else:
                 screenshot_status = "Available"
 
+            if record["source"] == "Simulation":
+                confidence = "N/A (Demo)"
+                simulation_count += 1
+            else:
+                confidence = f'{record["confidence"]:.0%}'
+
             self.table.insert(
                 "", "end", iid=item_id,
                 values=(
@@ -140,13 +148,15 @@ class IncidentHistory(ttk.Frame):
                     record["source"],
                     record["direction"].title(),
                     f'{record["boundary_position"]:.0%}',
-                    f'{record["confidence"]:.0%}',
+                    confidence,
                     screenshot_status
                 )
             )
 
         self.status.set(
-            f"Total recorded incidents: {len(records)}"
+            f"Total records: {len(records)}"
+            f" | Simulated: {simulation_count}"
+            f" | Camera/video: {len(records) - simulation_count}"
             " | Track IDs are session-specific"
         )
 

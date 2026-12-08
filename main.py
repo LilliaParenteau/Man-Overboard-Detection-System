@@ -12,6 +12,7 @@ from boundary import BoundaryDetector
 from incidents import save_incident_snapshot
 from database import IncidentDatabase
 from history import IncidentHistory
+from demo import DemoSource
 
 
 class MonitoringApp:
@@ -22,7 +23,11 @@ class MonitoringApp:
         self.capture = None
         self.detector = None
         self.tracker = None
-        self.boundary = BoundaryDetector()
+
+        self.boundary = BoundaryDetector(
+            position=0.5,
+            direction="down"
+        )
 
         self.after_id = None
         self.preview_image = None
@@ -35,14 +40,21 @@ class MonitoringApp:
         self.alerted_tracks = {}
 
         self.root.title("Man Overboard Detection System")
-        self.root.geometry("900x650")
-        self.root.minsize(700, 520)
+        self.root.geometry("950x680")
+        self.root.minsize(780, 520)
 
         self.status = tk.StringVar(value="Ready")
-        self.people_count = tk.StringVar(value="People detected: 0")
-        self.incident_total = tk.StringVar(value="Potential incidents: 0")
+        self.people_count = tk.StringVar(
+            value="People detected: 0"
+        )
+        self.incident_total = tk.StringVar(
+            value="Potential incidents: 0"
+        )
         self.boundary_text = tk.StringVar()
-        self.alert_text = tk.StringVar(value="No unacknowledged alerts")
+        self.orientation = tk.StringVar(value="Horizontal")
+        self.alert_text = tk.StringVar(
+            value="No unacknowledged alerts"
+        )
         self.evidence_text = tk.StringVar(
             value="No incidents recorded this session"
         )
@@ -52,10 +64,18 @@ class MonitoringApp:
 
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
-        self.root.bind("a", lambda event: self.move_boundary(-0.05))
-        self.root.bind("d", lambda event: self.move_boundary(0.05))
-        self.root.bind("r", lambda event: self.reverse_direction())
-        self.root.bind("q", lambda event: self.stop())
+        self.root.bind(
+            "a", lambda event: self.move_boundary(-0.05)
+        )
+        self.root.bind(
+            "d", lambda event: self.move_boundary(0.05)
+        )
+        self.root.bind(
+            "r", lambda event: self.reverse_direction()
+        )
+        self.root.bind(
+            "q", lambda event: self.stop()
+        )
 
     def build_interface(self):
         container = ttk.Frame(self.root, padding=12)
@@ -76,7 +96,9 @@ class MonitoringApp:
         ).grid(row=1, column=0, sticky="w", pady=(0, 8))
 
         controls = ttk.Frame(container)
-        controls.grid(row=2, column=0, sticky="ew", pady=(0, 8))
+        controls.grid(
+            row=2, column=0, sticky="ew", pady=(0, 8)
+        )
 
         self.webcam_button = ttk.Button(
             controls,
@@ -91,6 +113,13 @@ class MonitoringApp:
             command=self.start_video
         )
         self.video_button.pack(side="left", padx=5)
+
+        self.demo_button = ttk.Button(
+            controls,
+            text="Start Demo",
+            command=self.start_demo
+        )
+        self.demo_button.pack(side="left", padx=5)
 
         self.stop_button = ttk.Button(
             controls,
@@ -114,17 +143,31 @@ class MonitoringApp:
             row=3, column=0, sticky="ew", pady=(0, 8)
         )
 
-        ttk.Button(
+        self.orientation_selector = ttk.Combobox(
             boundary_controls,
-            text="Move Left",
-            command=lambda: self.move_boundary(-0.05)
-        ).pack(side="left", padx=3)
+            textvariable=self.orientation,
+            values=("Horizontal", "Vertical"),
+            state="readonly",
+            width=11
+        )
+        self.orientation_selector.pack(side="left", padx=3)
 
-        ttk.Button(
+        self.orientation_selector.bind(
+            "<<ComboboxSelected>>",
+            self.change_orientation
+        )
+
+        self.negative_button = ttk.Button(
             boundary_controls,
-            text="Move Right",
+            command=lambda: self.move_boundary(-0.05)
+        )
+        self.negative_button.pack(side="left", padx=3)
+
+        self.positive_button = ttk.Button(
+            boundary_controls,
             command=lambda: self.move_boundary(0.05)
-        ).pack(side="left", padx=3)
+        )
+        self.positive_button.pack(side="left", padx=3)
 
         ttk.Button(
             boundary_controls,
@@ -151,7 +194,7 @@ class MonitoringApp:
             anchor="w",
             padx=10,
             pady=10,
-            wraplength=430
+            wraplength=480
         )
         self.alert_label.pack(
             side="left", fill="both", expand=True
@@ -168,12 +211,14 @@ class MonitoringApp:
         )
 
         preview_frame = ttk.Frame(container)
-        preview_frame.grid(row=5, column=0, sticky="nsew")
+        preview_frame.grid(
+            row=5, column=0, sticky="nsew"
+        )
         preview_frame.pack_propagate(False)
 
         self.preview = tk.Label(
             preview_frame,
-            text="Select a video source to begin monitoring",
+            text="Select a monitoring source to begin",
             background="#20252b",
             foreground="white",
             font=("Segoe UI", 12),
@@ -259,28 +304,54 @@ class MonitoringApp:
         if path:
             self.start(path)
 
+    def start_demo(self):
+        self.start(DemoSource())
+
     def start(self, source):
         if self.capture is not None:
             return
 
-        capture = cv2.VideoCapture(source)
+        self.frame_interval = 0
 
-        if not capture.isOpened():
-            capture.release()
-            messagebox.showerror(
-                "Video Error",
-                "Unable to open video source."
+        if isinstance(source, DemoSource):
+            capture = source
+            self.source_type = "Simulation"
+            self.frame_interval = 1 / source.fps
+
+        else:
+            capture = cv2.VideoCapture(source)
+
+            if not capture.isOpened():
+                capture.release()
+
+                messagebox.showerror(
+                    "Video Error",
+                    "Unable to open video source."
+                )
+                return
+
+            try:
+                if self.detector is None:
+                    self.detector = PersonDetector()
+
+            except (OSError, cv2.error, RuntimeError) as error:
+                capture.release()
+                messagebox.showerror(
+                    "Detection Error", str(error)
+                )
+                return
+
+            self.source_type = (
+                "Recorded video"
+                if isinstance(source, str)
+                else "Webcam"
             )
-            return
 
-        try:
-            if self.detector is None:
-                self.detector = PersonDetector()
+            if isinstance(source, str):
+                fps = capture.get(cv2.CAP_PROP_FPS)
 
-        except (OSError, cv2.error, RuntimeError) as error:
-            capture.release()
-            messagebox.showerror("Detection Error", str(error))
-            return
+                if math.isfinite(fps) and fps > 0:
+                    self.frame_interval = 1 / fps
 
         self.capture = capture
         self.tracker = PersonTracker()
@@ -289,19 +360,6 @@ class MonitoringApp:
             self.boundary.position,
             self.boundary.direction
         )
-
-        self.source_type = (
-            "Recorded video" if isinstance(source, str)
-            else "Webcam"
-        )
-
-        self.frame_interval = 0
-
-        if isinstance(source, str):
-            fps = capture.get(cv2.CAP_PROP_FPS)
-
-            if math.isfinite(fps) and fps > 0:
-                self.frame_interval = 1 / fps
 
         self.incident_count = 0
         self.clear_alert()
@@ -315,9 +373,12 @@ class MonitoringApp:
 
         self.webcam_button.configure(state="disabled")
         self.video_button.configure(state="disabled")
+        self.demo_button.configure(state="disabled")
         self.stop_button.configure(state="normal")
 
-        self.after_id = self.root.after(1, self.update_frame)
+        self.after_id = self.root.after(
+            1, self.update_frame
+        )
 
     def update_frame(self):
         self.after_id = None
@@ -328,27 +389,35 @@ class MonitoringApp:
         start_time = time.perf_counter()
 
         try:
-            success, frame = self.capture.read()
+            if isinstance(self.capture, DemoSource):
+                frame, people = self.capture.read()
 
-            if not success:
-                message = (
-                    "Video ended"
-                    if self.source_type == "Recorded video"
-                    else "Camera frame unavailable"
-                )
-                self.stop(message)
-                return
+                if frame is None:
+                    self.stop("Simulation complete")
+                    return
+
+            else:
+                success, frame = self.capture.read()
+
+                if not success:
+                    message = (
+                        "Video ended"
+                        if self.source_type == "Recorded video"
+                        else "Camera frame unavailable"
+                    )
+                    self.stop(message)
+                    return
+
+                people = self.detector.detect(frame)
 
             height, width = frame.shape[:2]
-
-            people = self.detector.detect(frame)
 
             tracked_people = self.tracker.update(
                 people, width, height
             )
 
             crossings = self.boundary.update(
-                tracked_people, width
+                tracked_people, width, height
             )
 
             current_time = time.monotonic()
@@ -362,11 +431,19 @@ class MonitoringApp:
             for track_id in crossings:
                 self.alerted_tracks[track_id] = current_time + 5
 
-            self.people_count.set(
-                f"People detected: {len(tracked_people)}"
+            count_label = (
+                "Simulated people"
+                if self.source_type == "Simulation"
+                else "People detected"
             )
 
-            self.draw_detections(frame, tracked_people, crossings)
+            self.people_count.set(
+                f"{count_label}: {len(tracked_people)}"
+            )
+
+            self.draw_detections(
+                frame, tracked_people, crossings
+            )
 
             if crossings:
                 self.record_incidents(
@@ -375,9 +452,14 @@ class MonitoringApp:
 
             self.display_frame(frame)
 
-        except (cv2.error, ValueError, IndexError, RuntimeError) as error:
+        except (
+            cv2.error, ValueError,
+            IndexError, RuntimeError
+        ) as error:
             self.stop("Monitoring error")
-            messagebox.showerror("Monitoring Error", str(error))
+            messagebox.showerror(
+                "Monitoring Error", str(error)
+            )
             return
 
         elapsed = time.perf_counter() - start_time
@@ -386,7 +468,9 @@ class MonitoringApp:
             1, int((self.frame_interval - elapsed) * 1000)
         )
 
-        self.after_id = self.root.after(delay, self.update_frame)
+        self.after_id = self.root.after(
+            delay, self.update_frame
+        )
 
     def draw_detections(self, frame, tracked_people, crossings):
         height, width = frame.shape[:2]
@@ -404,29 +488,55 @@ class MonitoringApp:
                 frame, (x1, y1), (x2, y2), color, 2
             )
 
+            label = (
+                f"Track ID {track_id}: Simulated"
+                if self.source_type == "Simulation"
+                else f"Track ID {track_id}: {confidence:.0%}"
+            )
+
             cv2.putText(
                 frame,
-                f"Track ID {track_id}: {confidence:.0%}",
+                label,
                 (x1, max(20, y1 - 10)),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.5, color, 2
             )
 
-        boundary_x = int(width * self.boundary.position)
+        if self.boundary.orientation == "horizontal":
+            boundary_y = int(
+                height * self.boundary.position
+            )
 
-        cv2.line(
-            frame,
-            (boundary_x, 0),
-            (boundary_x, height - 1),
-            (0, 255, 255),
-            2
-        )
+            cv2.line(
+                frame,
+                (0, boundary_y),
+                (width - 1, boundary_y),
+                (0, 255, 255), 2
+            )
+
+        else:
+            boundary_x = int(
+                width * self.boundary.position
+            )
+
+            cv2.line(
+                frame,
+                (boundary_x, 0),
+                (boundary_x, height - 1),
+                (0, 255, 255), 2
+            )
 
         if crossings:
+            warning = (
+                "SIMULATED OVERBOARD"
+                if self.source_type == "Simulation"
+                else "POTENTIAL OVERBOARD"
+            )
+
             cv2.putText(
                 frame,
-                "POTENTIAL OVERBOARD",
-                (10, 30),
+                warning,
+                (10, height - 15),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.7, (0, 0, 255), 2
             )
@@ -436,8 +546,14 @@ class MonitoringApp:
 
         ids = ", ".join(str(i) for i in crossings)
 
+        warning = (
+            "SIMULATED OVERBOARD"
+            if self.source_type == "Simulation"
+            else "POTENTIAL OVERBOARD"
+        )
+
         self.alert_text.set(
-            f"POTENTIAL OVERBOARD: Track ID {ids}"
+            f"{warning}: Track ID {ids}"
         )
 
         self.alert_label.configure(
@@ -473,7 +589,10 @@ class MonitoringApp:
             screenshot_filename = None
 
             try:
-                path = save_incident_snapshot(frame, track_id)
+                path = save_incident_snapshot(
+                    frame, track_id
+                )
+
                 screenshot_filename = path.name
                 saved_count += 1
 
@@ -526,7 +645,9 @@ class MonitoringApp:
         success, encoded = cv2.imencode(".ppm", resized)
 
         if not success:
-            raise RuntimeError("Unable to display video frame.")
+            raise RuntimeError(
+                "Unable to display video frame."
+            )
 
         self.preview_image = tk.PhotoImage(
             data=encoded.tobytes(),
@@ -536,6 +657,19 @@ class MonitoringApp:
         self.preview.configure(
             image=self.preview_image, text=""
         )
+
+    def change_orientation(self, event=None):
+        direction = (
+            "down"
+            if self.orientation.get() == "Horizontal"
+            else "right"
+        )
+
+        self.boundary = BoundaryDetector(
+            self.boundary.position, direction
+        )
+
+        self.update_boundary_text()
 
     def move_boundary(self, amount):
         position = max(
@@ -549,13 +683,16 @@ class MonitoringApp:
         self.update_boundary_text()
 
     def reverse_direction(self):
-        direction = (
-            "left" if self.boundary.direction == "right"
-            else "right"
-        )
+        directions = {
+            "left": "right",
+            "right": "left",
+            "up": "down",
+            "down": "up"
+        }
 
         self.boundary = BoundaryDetector(
-            self.boundary.position, direction
+            self.boundary.position,
+            directions[self.boundary.direction]
         )
 
         self.update_boundary_text()
@@ -565,6 +702,14 @@ class MonitoringApp:
             f"Position: {self.boundary.position:.0%}"
             f" | Direction: {self.boundary.direction.title()}"
         )
+
+        if self.boundary.orientation == "horizontal":
+            self.negative_button.configure(text="Move Up")
+            self.positive_button.configure(text="Move Down")
+
+        else:
+            self.negative_button.configure(text="Move Left")
+            self.positive_button.configure(text="Move Right")
 
     def clear_alert(self):
         self.alerted_tracks.clear()
@@ -588,7 +733,7 @@ class MonitoringApp:
             self.capture = None
 
         self.preview.configure(
-            image="", text="Monitoring inactive"
+            image="", text=message
         )
 
         self.preview_image = None
@@ -599,6 +744,7 @@ class MonitoringApp:
 
         self.webcam_button.configure(state="normal")
         self.video_button.configure(state="normal")
+        self.demo_button.configure(state="normal")
         self.stop_button.configure(state="disabled")
 
     def close(self):

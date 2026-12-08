@@ -1,5 +1,8 @@
 class BoundaryDetector:
     def __init__(self, position=0.5, direction="right"):
+        if direction not in ("left", "right", "up", "down"):
+            raise ValueError("Invalid crossing direction.")
+
         self.position = position
         self.direction = direction
         self.margin = 0.03
@@ -8,21 +11,44 @@ class BoundaryDetector:
         self.previous_sides = {}
         self.missed_frames = {}
 
-    def update(self, tracked_people, frame_width):
+    @property
+    def orientation(self):
+        if self.direction in ("up", "down"):
+            return "horizontal"
+
+        return "vertical"
+
+    def update(self, tracked_people, frame_width, frame_height=None):
+        if self.orientation == "horizontal":
+            if frame_height is None or frame_height <= 0:
+                raise ValueError("A valid frame height is required.")
+        elif frame_width <= 0:
+            raise ValueError("A valid frame width is required.")
+
         crossings = []
         active_ids = set()
 
         for track_id, detection in tracked_people:
             x1, y1, x2, y2, confidence = detection
-            center_x = (x1 + x2) / (2 * frame_width)
 
             active_ids.add(track_id)
             self.missed_frames[track_id] = 0
 
-            if center_x < self.position - self.margin:
-                current_side = "left"
-            elif center_x > self.position + self.margin:
-                current_side = "right"
+            if self.orientation == "horizontal":
+                center = (y1 + y2) / (2 * frame_height)
+                negative_side = "up"
+                positive_side = "down"
+            else:
+                center = (x1 + x2) / (2 * frame_width)
+                negative_side = "left"
+                positive_side = "right"
+
+            if center < self.position - self.margin:
+                current_side = negative_side
+
+            elif center > self.position + self.margin:
+                current_side = positive_side
+
             else:
                 continue
 
