@@ -41,6 +41,12 @@ class IncidentHistory(ttk.Frame):
             command=self.open_screenshot
         ).pack(side="left")
 
+        ttk.Button(
+            controls,
+            text="Review Unlinked Screenshots",
+            command=self.review_unlinked_screenshots
+        ).pack(side="left", padx=5)
+
         table_frame = ttk.Frame(self)
         table_frame.pack(fill="both", expand=True)
 
@@ -175,6 +181,72 @@ class IncidentHistory(ttk.Frame):
             f" | Camera/video: {len(records) - simulation_count}"
             f" | Identified sessions: {len(sessions)}"
         )
+
+    def get_unlinked_screenshots(self, records):
+        linked = {
+            os.path.normcase(record["screenshot_filename"])
+            for record in records
+            if record["screenshot_filename"]
+        }
+
+        directory = get_incident_directory()
+
+        try:
+            entries = list(directory.iterdir())
+
+        except FileNotFoundError:
+            return []
+
+        return sorted(
+            entry.name
+            for entry in entries
+            if entry.name.startswith("incident_")
+            and entry.suffix.lower() == ".jpg"
+            and os.path.normcase(entry.name) not in linked
+            and not entry.is_symlink()
+            and self.get_screenshot_path(entry.name) is not None
+        )
+
+    def review_unlinked_screenshots(self):
+        try:
+            records = self.database.get_incidents()
+            filenames = self.get_unlinked_screenshots(records)
+
+        except (sqlite3.Error, OSError, RuntimeError) as error:
+            messagebox.showerror(
+                "Screenshot Review Error", str(error)
+            )
+            return
+
+        if not filenames:
+            messagebox.showinfo(
+                "Unlinked Screenshots",
+                "No unlinked incident screenshots were found."
+            )
+            return
+
+        preview = "\n".join(filenames[:10])
+
+        if len(filenames) > 10:
+            preview += f"\n... and {len(filenames) - 10} more"
+
+        if messagebox.askyesno(
+            "Unlinked Screenshots",
+            f"Found {len(filenames)} screenshot(s) without a "
+            f"matching database record.\n\n{preview}\n\n"
+            "These files may remain after a database write failure. "
+            "They have not been deleted or relinked.\n\n"
+            "Open the screenshot folder?"
+        ):
+            try:
+                os.startfile(
+                    str(get_incident_directory().resolve())
+                )
+
+            except (OSError, RuntimeError) as error:
+                messagebox.showerror(
+                    "Screenshot Error", str(error)
+                )
 
     def get_screenshot_path(self, filename):
         if not filename or Path(filename).name != filename:

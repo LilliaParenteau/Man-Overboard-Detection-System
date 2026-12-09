@@ -1,5 +1,4 @@
 import time
-import math
 import sqlite3
 import winsound
 from collections import deque
@@ -9,7 +8,7 @@ import cv2
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
-from detector import PersonDetector
+from video_worker import VideoWorker
 from tracker import PersonTracker
 from boundary import BoundaryDetector
 from incidents import save_incident_snapshot
@@ -24,7 +23,6 @@ class MonitoringApp:
         self.database = database
 
         self.capture = None
-        self.detector = None
         self.tracker = None
 
         self.boundary = BoundaryDetector(
@@ -42,23 +40,20 @@ class MonitoringApp:
         self.incident_count = 0
         self.pending_alerts = deque()
         self.session_id = None
+        self.demo_previous_boundary = None
+        self.frame_started = 0.0
+        self.stopping = False
 
         self.root.title("Man Overboard Detection System")
         self.root.geometry("950x700")
         self.root.minsize(780, 550)
 
         self.status = tk.StringVar(value="Ready")
-        self.people_count = tk.StringVar(
-            value="People detected: 0"
-        )
-        self.incident_total = tk.StringVar(
-            value="Potential incidents: 0"
-        )
+        self.people_count = tk.StringVar(value="People detected: 0")
+        self.incident_total = tk.StringVar(value="Potential incidents: 0")
         self.boundary_text = tk.StringVar()
         self.orientation = tk.StringVar(value="Horizontal")
-        self.alert_text = tk.StringVar(
-            value="No unacknowledged alerts"
-        )
+        self.alert_text = tk.StringVar(value="No unacknowledged alerts")
         self.evidence_text = tk.StringVar(
             value="No incidents recorded this session"
         )
@@ -70,18 +65,10 @@ class MonitoringApp:
 
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
-        self.root.bind(
-            "a", lambda event: self.move_boundary(-0.05)
-        )
-        self.root.bind(
-            "d", lambda event: self.move_boundary(0.05)
-        )
-        self.root.bind(
-            "r", lambda event: self.reverse_direction()
-        )
-        self.root.bind(
-            "q", lambda event: self.stop()
-        )
+        self.root.bind("a", lambda event: self.move_boundary(-0.05))
+        self.root.bind("d", lambda event: self.move_boundary(0.05))
+        self.root.bind("r", lambda event: self.reverse_direction())
+        self.root.bind("q", lambda event: self.stop())
 
     def build_interface(self):
         container = ttk.Frame(self.root, padding=12)
@@ -102,9 +89,7 @@ class MonitoringApp:
         ).grid(row=1, column=0, sticky="w", pady=(0, 8))
 
         controls = ttk.Frame(container)
-        controls.grid(
-            row=2, column=0, sticky="ew", pady=(0, 8)
-        )
+        controls.grid(row=2, column=0, sticky="ew", pady=(0, 8))
 
         self.webcam_button = ttk.Button(
             controls,
@@ -136,8 +121,7 @@ class MonitoringApp:
         self.stop_button.pack(side="left", padx=5)
 
         ttk.Label(
-            controls,
-            textvariable=self.status
+            controls, textvariable=self.status
         ).pack(side="right")
 
         boundary_controls = ttk.LabelFrame(
@@ -157,10 +141,8 @@ class MonitoringApp:
             width=11
         )
         self.orientation_selector.pack(side="left", padx=3)
-
         self.orientation_selector.bind(
-            "<<ComboboxSelected>>",
-            self.change_orientation
+            "<<ComboboxSelected>>", self.change_orientation
         )
 
         self.negative_button = ttk.Button(
@@ -175,11 +157,12 @@ class MonitoringApp:
         )
         self.positive_button.pack(side="left", padx=3)
 
-        ttk.Button(
+        self.reverse_button = ttk.Button(
             boundary_controls,
             text="Reverse Direction",
             command=self.reverse_direction
-        ).pack(side="left", padx=3)
+        )
+        self.reverse_button.pack(side="left", padx=3)
 
         ttk.Label(
             boundary_controls,
@@ -187,9 +170,7 @@ class MonitoringApp:
         ).pack(side="right", padx=4)
 
         alert_frame = ttk.Frame(container)
-        alert_frame.grid(
-            row=4, column=0, sticky="ew", pady=(0, 8)
-        )
+        alert_frame.grid(row=4, column=0, sticky="ew", pady=(0, 8))
 
         self.alert_label = tk.Label(
             alert_frame,
@@ -212,14 +193,10 @@ class MonitoringApp:
             command=self.acknowledge_alert,
             state="disabled"
         )
-        self.acknowledge_button.pack(
-            side="right", padx=(8, 0)
-        )
+        self.acknowledge_button.pack(side="right", padx=(8, 0))
 
         preview_frame = ttk.Frame(container)
-        preview_frame.grid(
-            row=5, column=0, sticky="nsew"
-        )
+        preview_frame.grid(row=5, column=0, sticky="nsew")
         preview_frame.pack_propagate(False)
 
         self.preview = tk.Label(
@@ -233,16 +210,13 @@ class MonitoringApp:
         self.preview.pack(fill="both", expand=True)
 
         statistics = ttk.Frame(container)
-        statistics.grid(
-            row=6, column=0, sticky="ew", pady=8
-        )
+        statistics.grid(row=6, column=0, sticky="ew", pady=8)
 
         statistics.columnconfigure(0, weight=1)
         statistics.columnconfigure(2, weight=1)
 
         ttk.Label(
-            statistics,
-            textvariable=self.people_count
+            statistics, textvariable=self.people_count
         ).grid(row=0, column=0, sticky="w")
 
         ttk.Button(
@@ -252,13 +226,10 @@ class MonitoringApp:
         ).grid(row=0, column=1, padx=10)
 
         ttk.Label(
-            statistics,
-            textvariable=self.incident_total
+            statistics, textvariable=self.incident_total
         ).grid(row=0, column=2, sticky="e")
 
-        ttk.Separator(container).grid(
-            row=7, column=0, sticky="ew"
-        )
+        ttk.Separator(container).grid(row=7, column=0, sticky="ew")
 
         privacy_controls = ttk.Frame(container)
         privacy_controls.grid(
@@ -330,17 +301,6 @@ class MonitoringApp:
     def start_demo(self):
         self.start(DemoSource())
 
-    @staticmethod
-    def release_capture(capture):
-        if capture is None:
-            return
-
-        try:
-            capture.release()
-
-        except (cv2.error, OSError, RuntimeError) as error:
-            print(f"Unable to release video source: {error}")
-
     def start(self, source):
         if self.capture is not None:
             return
@@ -354,94 +314,74 @@ class MonitoringApp:
             return
 
         self.frame_interval = 0
+        self.stopping = False
+        self.tracker = PersonTracker()
+        self.session_id = uuid4().hex
+        self.incident_count = 0
 
         if isinstance(source, DemoSource):
-            capture = source
+            self.capture = source
             self.source_type = "Simulation"
             self.frame_interval = 1 / source.fps
 
+            self.demo_previous_boundary = (
+                self.boundary.position, self.boundary.direction
+            )
+
+            self.boundary = BoundaryDetector(0.5, "down")
+            self.orientation.set("Horizontal")
+            self.update_boundary_text()
+            self.set_boundary_controls(False)
+
+            status = "Monitoring: Simulation"
+
         else:
-            capture = None
-
-            try:
-                capture = cv2.VideoCapture(source)
-
-                if not capture.isOpened():
-                    raise RuntimeError(
-                        "Unable to open the selected video source."
-                    )
-
-            except (cv2.error, OSError, RuntimeError) as error:
-                self.release_capture(capture)
-                self.status.set("Video source unavailable")
-
-                messagebox.showerror(
-                    "Video Error",
-                    f"{error}\n\n"
-                    "Check that the camera is connected and not "
-                    "being used by another application, or verify "
-                    "that the selected video file is readable."
-                )
-                return
-
-            try:
-                if self.detector is None:
-                    self.detector = PersonDetector()
-
-            except (OSError, cv2.error, RuntimeError) as error:
-                self.release_capture(capture)
-                self.status.set("Detector unavailable")
-
-                messagebox.showerror(
-                    "Detection Error",
-                    f"Unable to initialize the detection model.\n\n"
-                    f"{error}"
-                )
-                return
+            self.capture = VideoWorker(source)
 
             self.source_type = (
-                "Recorded video"
-                if isinstance(source, str)
+                "Recorded video" if isinstance(source, str)
                 else "Webcam"
             )
 
-            if isinstance(source, str):
-                try:
-                    fps = capture.get(cv2.CAP_PROP_FPS)
+            self.boundary = BoundaryDetector(
+                self.boundary.position, self.boundary.direction
+            )
 
-                    if math.isfinite(fps) and fps > 0:
-                        self.frame_interval = 1 / fps
+            status = f"Starting: {self.source_type}"
 
-                except (cv2.error, ValueError, TypeError):
-                    self.frame_interval = 0
-
-        self.capture = capture
-        self.tracker = PersonTracker()
-        self.session_id = uuid4().hex
-
-        self.boundary = BoundaryDetector(
-            self.boundary.position,
-            self.boundary.direction
-        )
-
-        self.incident_count = 0
         self.refresh_alert()
-
         self.incident_total.set("Potential incidents: 0")
-        self.evidence_text.set(
-            "No incidents recorded this session"
+        self.evidence_text.set("No incidents recorded this session")
+        self.status.set(status)
+        self.set_source_controls(False)
+
+        if not isinstance(self.capture, DemoSource):
+            try:
+                self.capture.start()
+
+            except RuntimeError as error:
+                self.stop("Video worker unavailable")
+                messagebox.showerror("Video Error", str(error))
+                return
+
+        self.schedule(1, self.update_frame)
+
+    def set_source_controls(self, idle):
+        for button in (
+            self.webcam_button,
+            self.video_button,
+            self.demo_button
+        ):
+            button.configure(
+                state="normal" if idle else "disabled"
+            )
+
+        self.stop_button.configure(
+            state="disabled" if idle else "normal"
         )
 
-        self.status.set(f"Monitoring: {self.source_type}")
-
-        self.webcam_button.configure(state="disabled")
-        self.video_button.configure(state="disabled")
-        self.demo_button.configure(state="disabled")
-        self.stop_button.configure(state="normal")
-
-        self.after_id = self.root.after(
-            1, self.update_frame
-        )
+    def schedule(self, delay, callback):
+        self.after_id = self.root.after(delay, callback)
 
     def update_frame(self):
         self.after_id = None
@@ -449,94 +389,142 @@ class MonitoringApp:
         if self.capture is None:
             return
 
-        start_time = time.perf_counter()
-
         try:
             if isinstance(self.capture, DemoSource):
+                started = time.perf_counter()
                 frame, people = self.capture.read()
 
                 if frame is None:
                     self.stop("Simulation complete")
                     return
 
+                self.process_frame(frame, people)
+                self.schedule_next_frame(started, self.update_frame)
+
             else:
-                success, frame = self.capture.read()
-
-                if not success:
-                    if self.source_type == "Recorded video":
-                        self.stop("Video ended or unavailable")
-
-                    else:
-                        self.stop("Camera frame unavailable")
-
-                        messagebox.showerror(
-                            "Camera Interrupted",
-                            "The camera stopped returning frames. "
-                            "Check the connection and restart monitoring."
-                        )
-
-                    return
-
-                if frame is None or frame.size == 0:
-                    raise RuntimeError(
-                        "Video source returned an empty frame."
-                    )
-
-                people = self.detector.detect(frame)
-
-            height, width = frame.shape[:2]
-
-            tracked_people = self.tracker.update(
-                people, width, height
-            )
-
-            crossings = self.boundary.update(
-                tracked_people, width, height
-            )
-
-            count_label = (
-                "Simulated people"
-                if self.source_type == "Simulation"
-                else "People detected"
-            )
-
-            self.people_count.set(
-                f"{count_label}: {len(tracked_people)}"
-            )
-
-            self.draw_detections(
-                frame, tracked_people, crossings
-            )
-
-            if crossings:
-                self.record_incidents(
-                    frame, tracked_people, crossings
-                )
-
-            self.display_frame(frame)
+                self.poll_worker()
 
         except (
-            cv2.error, ValueError, IndexError,
-            RuntimeError, OSError, TypeError, tk.TclError
+            cv2.error, ValueError, IndexError, RuntimeError,
+            OSError, TypeError, tk.TclError
         ) as error:
             self.stop("Monitoring error")
+            messagebox.showerror("Monitoring Error", str(error))
 
-            messagebox.showerror(
-                "Monitoring Error",
-                f"Monitoring was stopped because an error occurred.\n\n"
-                f"{error}"
-            )
+    def request_worker_frame(self):
+        self.after_id = None
+
+        if self.capture is None:
             return
 
-        elapsed = time.perf_counter() - start_time
+        self.frame_started = time.perf_counter()
+        self.capture.request_frame()
+        self.schedule(10, self.update_frame)
+
+    def poll_worker(self):
+        worker = self.capture
+        result = worker.poll()
+
+        if result is None:
+            if not worker.is_alive():
+                # A terminal result may have arrived after the first poll.
+                result = worker.poll()
+
+                if result is None:
+                    self.stop("Video worker stopped unexpectedly")
+
+                    messagebox.showerror(
+                        "Monitoring Error",
+                        "Video worker stopped unexpectedly."
+                    )
+                    return
+
+            else:
+                self.schedule(10, self.update_frame)
+                return
+
+        if result.kind == "ready":
+            self.frame_interval = (
+                1 / result.fps if result.fps > 0 else 0
+            )
+
+            self.status.set(f"Monitoring: {self.source_type}")
+            self.request_worker_frame()
+
+        elif result.kind == "frame":
+            self.process_frame(result.frame, result.people)
+
+            self.schedule_next_frame(
+                self.frame_started, self.request_worker_frame
+            )
+
+        elif result.kind == "end":
+            if self.source_type == "Recorded video":
+                self.stop("Video ended or unavailable")
+
+            else:
+                self.stop("Camera frame unavailable")
+
+                messagebox.showerror(
+                    "Camera Interrupted",
+                    "The camera stopped returning frames."
+                )
+
+        else:
+            status, title = {
+                "source_error": (
+                    "Video source unavailable", "Video Error"
+                ),
+                "detector_error": (
+                    "Detector unavailable", "Detection Error"
+                )
+            }.get(
+                result.kind,
+                ("Monitoring error", "Monitoring Error")
+            )
+
+            self.stop(status)
+            messagebox.showerror(title, result.message)
+
+    def schedule_next_frame(self, started, callback):
+        elapsed = time.perf_counter() - started
 
         delay = max(
             1, int((self.frame_interval - elapsed) * 1000)
         )
 
-        self.after_id = self.root.after(
-            delay, self.update_frame
+        self.schedule(delay, callback)
+
+    def process_frame(self, frame, people):
+        height, width = frame.shape[:2]
+
+        tracked_people = self.tracker.update(
+            people, width, height
         )
+
+        crossings = self.boundary.update(
+            tracked_people, width, height
+        )
+
+        count_label = (
+            "Simulated people" if self.source_type == "Simulation"
+            else "People detected"
+        )
+
+        self.people_count.set(
+            f"{count_label}: {len(tracked_people)}"
+        )
+
+        self.draw_detections(
+            frame, tracked_people, crossings
+        )
+
+        if crossings:
+            self.record_incidents(
+                frame, tracked_people, crossings
+            )
+
+        self.display_frame(frame)
 
     def draw_boundary(self, frame):
         height, width = frame.shape[:2]
@@ -557,11 +545,8 @@ class MonitoringApp:
                 )
 
                 cv2.line(
-                    frame,
-                    (0, y),
-                    (width - 1, y),
-                    color,
-                    thickness
+                    frame, (0, y), (width - 1, y),
+                    color, thickness
                 )
 
             else:
@@ -570,11 +555,8 @@ class MonitoringApp:
                 )
 
                 cv2.line(
-                    frame,
-                    (x, 0),
-                    (x, height - 1),
-                    color,
-                    thickness
+                    frame, (x, 0), (x, height - 1),
+                    color, thickness
                 )
 
     def draw_detections(self, frame, tracked_people, crossings):
@@ -589,8 +571,7 @@ class MonitoringApp:
             x1, y1, x2, y2, confidence = detection
 
             color = (
-                (0, 0, 255)
-                if track_id in active_alerts
+                (0, 0, 255) if track_id in active_alerts
                 else (0, 255, 0)
             )
 
@@ -602,19 +583,13 @@ class MonitoringApp:
             center_y = round((y1 + y2) / 2)
 
             cv2.circle(
-                frame,
-                (center_x, center_y),
-                5,
-                (0, 0, 0),
-                -1
+                frame, (center_x, center_y),
+                5, (0, 0, 0), -1
             )
 
             cv2.circle(
-                frame,
-                (center_x, center_y),
-                3,
-                (255, 255, 255),
-                -1
+                frame, (center_x, center_y),
+                3, (255, 255, 255), -1
             )
 
             label = (
@@ -624,8 +599,7 @@ class MonitoringApp:
             )
 
             cv2.putText(
-                frame,
-                label,
+                frame, label,
                 (x1, max(20, y1 - 10)),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.5, color, 2
@@ -639,8 +613,7 @@ class MonitoringApp:
             )
 
             cv2.putText(
-                frame,
-                warning,
+                frame, warning,
                 (10, height - 15),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.7, (0, 0, 255), 2
@@ -728,10 +701,7 @@ class MonitoringApp:
 
         if logged_count < len(crossings):
             message += " | Database write failed"
-
-            self.status.set(
-                "Monitoring | Database error"
-            )
+            self.status.set("Monitoring | Database error")
 
         self.evidence_text.set(message)
 
@@ -756,23 +726,36 @@ class MonitoringApp:
         success, encoded = cv2.imencode(".ppm", resized)
 
         if not success:
-            raise RuntimeError(
-                "Unable to display video frame."
-            )
+            raise RuntimeError("Unable to display video frame.")
 
         self.preview_image = tk.PhotoImage(
-            data=encoded.tobytes(),
-            format="PPM"
+            data=encoded.tobytes(), format="PPM"
         )
 
         self.preview.configure(
             image=self.preview_image, text=""
         )
 
+    def set_boundary_controls(self, enabled):
+        self.orientation_selector.configure(
+            state="readonly" if enabled else "disabled"
+        )
+
+        for button in (
+            self.negative_button,
+            self.positive_button,
+            self.reverse_button
+        ):
+            button.configure(
+                state="normal" if enabled else "disabled"
+            )
+
     def change_orientation(self, event=None):
+        if isinstance(self.capture, DemoSource):
+            return
+
         direction = (
-            "down"
-            if self.orientation.get() == "Horizontal"
+            "down" if self.orientation.get() == "Horizontal"
             else "right"
         )
 
@@ -783,6 +766,9 @@ class MonitoringApp:
         self.update_boundary_text()
 
     def move_boundary(self, amount):
+        if isinstance(self.capture, DemoSource):
+            return
+
         position = max(
             0.1, min(0.9, self.boundary.position + amount)
         )
@@ -794,6 +780,9 @@ class MonitoringApp:
         self.update_boundary_text()
 
     def reverse_direction(self):
+        if isinstance(self.capture, DemoSource):
+            return
+
         directions = {
             "left": "right",
             "right": "left",
@@ -856,33 +845,78 @@ class MonitoringApp:
 
         self.refresh_alert()
 
-    def stop(self, message="Monitoring stopped"):
+    def stop(self, message="Monitoring stopped", on_stopped=None):
+        if (
+            self.capture is not None
+            and not isinstance(self.capture, DemoSource)
+        ):
+            if self.stopping and on_stopped is None:
+                return
+
         if self.after_id is not None:
             self.root.after_cancel(self.after_id)
             self.after_id = None
 
-        if self.capture is not None:
-            capture = self.capture
-            self.capture = None
-
-            self.release_capture(capture)
-
-        self.preview.configure(
-            image="", text=message
-        )
-
+        self.preview.configure(image="", text=message)
         self.preview_image = None
-
         self.people_count.set("People detected: 0")
+
+        if isinstance(self.capture, DemoSource):
+            self.capture.release()
+
+            self.boundary = BoundaryDetector(
+                *self.demo_previous_boundary
+            )
+
+            self.demo_previous_boundary = None
+
+            self.orientation.set(
+                self.boundary.orientation.title()
+            )
+
+            self.update_boundary_text()
+            self.set_boundary_controls(True)
+
+        elif self.capture is not None:
+            self.stopping = True
+            self.capture.stop()
+
+            self.wait_for_worker(message, on_stopped)
+            return
+
+        self.finish_stop(message, on_stopped)
+
+    def wait_for_worker(self, message, on_stopped):
+        self.after_id = None
+
+        if self.capture.is_alive():
+            self.status.set("Stopping video worker...")
+            self.stop_button.configure(state="disabled")
+
+            self.schedule(
+                50,
+                lambda: self.wait_for_worker(message, on_stopped)
+            )
+
+        else:
+            self.finish_stop(message, on_stopped)
+
+    def finish_stop(self, message, on_stopped):
+        self.capture = None
+        self.stopping = False
         self.status.set(message)
 
-        self.webcam_button.configure(state="normal")
-        self.video_button.configure(state="normal")
-        self.demo_button.configure(state="normal")
-        self.stop_button.configure(state="disabled")
+        if on_stopped is None:
+            self.set_source_controls(True)
+
+        else:
+            on_stopped()
 
     def close(self):
-        self.stop()
+        self.root.unbind("q")
+        self.stop(on_stopped=self.destroy_window)
+
+    def destroy_window(self):
         self.close_history()
         self.root.destroy()
 
