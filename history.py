@@ -48,8 +48,9 @@ class IncidentHistory(ttk.Frame):
         table_frame.rowconfigure(0, weight=1)
 
         columns = (
-            "id", "timestamp", "track_id", "source",
-            "direction", "boundary", "confidence", "screenshot"
+            "id", "timestamp", "session_id", "track_id",
+            "source", "direction", "boundary",
+            "confidence", "screenshot"
         )
 
         self.table = ttk.Treeview(
@@ -62,6 +63,7 @@ class IncidentHistory(ttk.Frame):
         headings = [
             ("id", "Incident ID", 80),
             ("timestamp", "Date and Time (UTC)", 180),
+            ("session_id", "Session ID", 260),
             ("track_id", "Track ID", 75),
             ("source", "Source", 120),
             ("direction", "Direction", 85),
@@ -72,8 +74,13 @@ class IncidentHistory(ttk.Frame):
 
         for column, title, width in headings:
             self.table.heading(column, text=title)
+
             self.table.column(
-                column, width=width, anchor="center"
+                column,
+                width=width,
+                minwidth=width,
+                anchor="center",
+                stretch=False
             )
 
         vertical_scroll = ttk.Scrollbar(
@@ -119,23 +126,31 @@ class IncidentHistory(ttk.Frame):
         self.records.clear()
 
         simulation_count = 0
+        sessions = set()
 
         for record in records:
             item_id = str(record["id"])
             self.records[item_id] = record
 
             filename = record["screenshot_filename"]
+            session_id = record["session_id"]
+
+            if session_id:
+                sessions.add(session_id)
 
             if not filename:
                 screenshot_status = "Not saved"
+
             elif self.get_screenshot_path(filename) is None:
                 screenshot_status = "Missing"
+
             else:
                 screenshot_status = "Available"
 
             if record["source"] == "Simulation":
                 confidence = "N/A (Demo)"
                 simulation_count += 1
+
             else:
                 confidence = f'{record["confidence"]:.0%}'
 
@@ -144,6 +159,7 @@ class IncidentHistory(ttk.Frame):
                 values=(
                     record["id"],
                     record["timestamp"][:19].replace("T", " "),
+                    session_id or "Legacy / unknown",
                     record["track_id"],
                     record["source"],
                     record["direction"].title(),
@@ -157,7 +173,7 @@ class IncidentHistory(ttk.Frame):
             f"Total records: {len(records)}"
             f" | Simulated: {simulation_count}"
             f" | Camera/video: {len(records) - simulation_count}"
-            " | Track IDs are session-specific"
+            f" | Identified sessions: {len(sessions)}"
         )
 
     def get_screenshot_path(self, filename):
@@ -213,11 +229,12 @@ class IncidentHistory(ttk.Frame):
 if __name__ == "__main__":
     root = tk.Tk()
     root.title("Incident History")
-    root.geometry("1050x450")
+    root.geometry("1250x450")
     root.minsize(650, 300)
 
     try:
         database = IncidentDatabase()
+
         IncidentHistory(root, database).pack(
             fill="both", expand=True
         )
@@ -225,5 +242,6 @@ if __name__ == "__main__":
     except (OSError, sqlite3.Error) as error:
         messagebox.showerror("Database Error", str(error))
         root.destroy()
+
     else:
         root.mainloop()

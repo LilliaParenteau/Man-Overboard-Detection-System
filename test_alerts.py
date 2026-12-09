@@ -9,9 +9,10 @@ from boundary import BoundaryDetector
 
 class TestAlertHandling(unittest.TestCase):
     def setUp(self):
-        # Exercise application methods without creating a GUI or using a camera.
         self.app = MonitoringApp.__new__(MonitoringApp)
+
         self.app.pending_alerts = deque()
+        self.app.session_id = "test-session"
         self.app.alerted_tracks = {}
         self.app.source_type = "Simulation"
         self.app.incident_count = 0

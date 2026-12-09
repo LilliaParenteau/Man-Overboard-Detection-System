@@ -12,6 +12,7 @@ class TestScreenshotPrivacy(unittest.TestCase):
         self.app = MonitoringApp.__new__(MonitoringApp)
 
         self.app.pending_alerts = deque()
+        self.app.session_id = "test-session"
         self.app.alerted_tracks = {}
         self.app.incident_count = 0
         self.app.source_type = "Webcam"

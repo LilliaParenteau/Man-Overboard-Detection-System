@@ -22,6 +22,8 @@ class IncidentDatabase:
 
     def initialize(self):
         with closing(sqlite3.connect(self.database_path)) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS incidents (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -31,15 +33,30 @@ class IncidentDatabase:
                     direction TEXT NOT NULL,
                     boundary_position REAL NOT NULL,
                     confidence REAL NOT NULL,
-                    screenshot_filename TEXT
+                    screenshot_filename TEXT,
+                    session_id TEXT
                 )
             """)
+
+            columns = {
+                column[1]
+                for column in connection.execute(
+                    "PRAGMA table_info(incidents)"
+                )
+            }
+
+            if "session_id" not in columns:
+                connection.execute("""
+                    ALTER TABLE incidents
+                    ADD COLUMN session_id TEXT
+                """)
 
             connection.commit()
 
     def add_incident(
         self, track_id, source, direction,
-        boundary_position, confidence, screenshot_filename=None
+        boundary_position, confidence,
+        screenshot_filename=None, session_id=None
     ):
         timestamp = datetime.now(timezone.utc).isoformat(
             timespec="milliseconds"
@@ -54,9 +71,10 @@ class IncidentDatabase:
                     direction,
                     boundary_position,
                     confidence,
-                    screenshot_filename
+                    screenshot_filename,
+                    session_id
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 timestamp,
                 track_id,
@@ -64,7 +82,8 @@ class IncidentDatabase:
                 direction,
                 boundary_position,
                 confidence,
-                screenshot_filename
+                screenshot_filename,
+                session_id
             ))
 
             connection.commit()

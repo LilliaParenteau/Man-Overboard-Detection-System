@@ -3,6 +3,7 @@ import math
 import sqlite3
 import winsound
 from collections import deque
+from uuid import uuid4
 
 import cv2
 import tkinter as tk
@@ -39,8 +40,8 @@ class MonitoringApp:
         self.frame_interval = 0
 
         self.incident_count = 0
-        self.alerted_tracks = {}
         self.pending_alerts = deque()
+        self.session_id = None
 
         self.root.title("Man Overboard Detection System")
         self.root.geometry("950x700")
@@ -97,7 +98,7 @@ class MonitoringApp:
 
         ttk.Label(
             container,
-            text="Experimental computer vision monitoring application"
+            text="Experimental monitoring application - not a certified safety system"
         ).grid(row=1, column=0, sticky="w", pady=(0, 8))
 
         controls = ttk.Frame(container)
@@ -277,7 +278,8 @@ class MonitoringApp:
 
         ttk.Label(
             container,
-            textvariable=self.evidence_text
+            textvariable=self.evidence_text,
+            wraplength=900
         ).grid(row=9, column=0, sticky="w", pady=(6, 0))
 
     def open_history(self):
@@ -292,7 +294,7 @@ class MonitoringApp:
 
         self.history_window = tk.Toplevel(self.root)
         self.history_window.title("Incident History")
-        self.history_window.geometry("1050x450")
+        self.history_window.geometry("1250x450")
         self.history_window.minsize(650, 300)
 
         self.history_view = IncidentHistory(
@@ -328,6 +330,17 @@ class MonitoringApp:
     def start_demo(self):
         self.start(DemoSource())
 
+    @staticmethod
+    def release_capture(capture):
+        if capture is None:
+            return
+
+        try:
+            capture.release()
+
+        except (cv2.error, OSError, RuntimeError) as error:
+            print(f"Unable to release video source: {error}")
+
     def start(self, source):
         if self.capture is not None:
             return
@@ -348,14 +361,26 @@ class MonitoringApp:
             self.frame_interval = 1 / source.fps
 
         else:
-            capture = cv2.VideoCapture(source)
+            capture = None
 
-            if not capture.isOpened():
-                capture.release()
+            try:
+                capture = cv2.VideoCapture(source)
+
+                if not capture.isOpened():
+                    raise RuntimeError(
+                        "Unable to open the selected video source."
+                    )
+
+            except (cv2.error, OSError, RuntimeError) as error:
+                self.release_capture(capture)
+                self.status.set("Video source unavailable")
 
                 messagebox.showerror(
                     "Video Error",
-                    "Unable to open video source."
+                    f"{error}\n\n"
+                    "Check that the camera is connected and not "
+                    "being used by another application, or verify "
+                    "that the selected video file is readable."
                 )
                 return
 
@@ -364,9 +389,13 @@ class MonitoringApp:
                     self.detector = PersonDetector()
 
             except (OSError, cv2.error, RuntimeError) as error:
-                capture.release()
+                self.release_capture(capture)
+                self.status.set("Detector unavailable")
+
                 messagebox.showerror(
-                    "Detection Error", str(error)
+                    "Detection Error",
+                    f"Unable to initialize the detection model.\n\n"
+                    f"{error}"
                 )
                 return
 
@@ -377,13 +406,18 @@ class MonitoringApp:
             )
 
             if isinstance(source, str):
-                fps = capture.get(cv2.CAP_PROP_FPS)
+                try:
+                    fps = capture.get(cv2.CAP_PROP_FPS)
 
-                if math.isfinite(fps) and fps > 0:
-                    self.frame_interval = 1 / fps
+                    if math.isfinite(fps) and fps > 0:
+                        self.frame_interval = 1 / fps
+
+                except (cv2.error, ValueError, TypeError):
+                    self.frame_interval = 0
 
         self.capture = capture
         self.tracker = PersonTracker()
+        self.session_id = uuid4().hex
 
         self.boundary = BoundaryDetector(
             self.boundary.position,
@@ -391,7 +425,6 @@ class MonitoringApp:
         )
 
         self.incident_count = 0
-        self.alerted_tracks.clear()
         self.refresh_alert()
 
         self.incident_total.set("Potential incidents: 0")
@@ -430,13 +463,24 @@ class MonitoringApp:
                 success, frame = self.capture.read()
 
                 if not success:
-                    message = (
-                        "Video ended"
-                        if self.source_type == "Recorded video"
-                        else "Camera frame unavailable"
-                    )
-                    self.stop(message)
+                    if self.source_type == "Recorded video":
+                        self.stop("Video ended or unavailable")
+
+                    else:
+                        self.stop("Camera frame unavailable")
+
+                        messagebox.showerror(
+                            "Camera Interrupted",
+                            "The camera stopped returning frames. "
+                            "Check the connection and restart monitoring."
+                        )
+
                     return
+
+                if frame is None or frame.size == 0:
+                    raise RuntimeError(
+                        "Video source returned an empty frame."
+                    )
 
                 people = self.detector.detect(frame)
 
@@ -449,17 +493,6 @@ class MonitoringApp:
             crossings = self.boundary.update(
                 tracked_people, width, height
             )
-
-            current_time = time.monotonic()
-
-            self.alerted_tracks = {
-                track_id: expiry
-                for track_id, expiry in self.alerted_tracks.items()
-                if expiry > current_time
-            }
-
-            for track_id in crossings:
-                self.alerted_tracks[track_id] = current_time + 5
 
             count_label = (
                 "Simulated people"
@@ -483,12 +516,15 @@ class MonitoringApp:
             self.display_frame(frame)
 
         except (
-            cv2.error, ValueError,
-            IndexError, RuntimeError
+            cv2.error, ValueError, IndexError,
+            RuntimeError, OSError, TypeError, tk.TclError
         ) as error:
             self.stop("Monitoring error")
+
             messagebox.showerror(
-                "Monitoring Error", str(error)
+                "Monitoring Error",
+                f"Monitoring was stopped because an error occurred.\n\n"
+                f"{error}"
             )
             return
 
@@ -502,20 +538,83 @@ class MonitoringApp:
             delay, self.update_frame
         )
 
+    def draw_boundary(self, frame):
+        height, width = frame.shape[:2]
+
+        position = self.boundary.position
+        margin = self.boundary.margin
+
+        positions = [
+            (position - margin, (0, 180, 180), 1),
+            (position + margin, (0, 180, 180), 1),
+            (position, (0, 255, 255), 2)
+        ]
+
+        for location, color, thickness in positions:
+            if self.boundary.orientation == "horizontal":
+                y = max(
+                    0, min(height - 1, round(height * location))
+                )
+
+                cv2.line(
+                    frame,
+                    (0, y),
+                    (width - 1, y),
+                    color,
+                    thickness
+                )
+
+            else:
+                x = max(
+                    0, min(width - 1, round(width * location))
+                )
+
+                cv2.line(
+                    frame,
+                    (x, 0),
+                    (x, height - 1),
+                    color,
+                    thickness
+                )
+
     def draw_detections(self, frame, tracked_people, crossings):
         height, width = frame.shape[:2]
+
+        self.draw_boundary(frame)
+
+        active_alerts = set(self.pending_alerts)
+        active_alerts.update(crossings)
 
         for track_id, detection in tracked_people:
             x1, y1, x2, y2, confidence = detection
 
             color = (
                 (0, 0, 255)
-                if track_id in self.alerted_tracks
+                if track_id in active_alerts
                 else (0, 255, 0)
             )
 
             cv2.rectangle(
                 frame, (x1, y1), (x2, y2), color, 2
+            )
+
+            center_x = round((x1 + x2) / 2)
+            center_y = round((y1 + y2) / 2)
+
+            cv2.circle(
+                frame,
+                (center_x, center_y),
+                5,
+                (0, 0, 0),
+                -1
+            )
+
+            cv2.circle(
+                frame,
+                (center_x, center_y),
+                3,
+                (255, 255, 255),
+                -1
             )
 
             label = (
@@ -530,30 +629,6 @@ class MonitoringApp:
                 (x1, max(20, y1 - 10)),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.5, color, 2
-            )
-
-        if self.boundary.orientation == "horizontal":
-            boundary_y = int(
-                height * self.boundary.position
-            )
-
-            cv2.line(
-                frame,
-                (0, boundary_y),
-                (width - 1, boundary_y),
-                (0, 255, 255), 2
-            )
-
-        else:
-            boundary_x = int(
-                width * self.boundary.position
-            )
-
-            cv2.line(
-                frame,
-                (boundary_x, 0),
-                (boundary_x, height - 1),
-                (0, 255, 255), 2
             )
 
         if crossings:
@@ -595,7 +670,7 @@ class MonitoringApp:
                 winsound.SND_ALIAS | winsound.SND_ASYNC
             )
 
-        except RuntimeError as error:
+        except (RuntimeError, OSError) as error:
             print(f"Unable to play alarm: {error}")
             sound_failed = True
 
@@ -628,7 +703,8 @@ class MonitoringApp:
                     direction=self.boundary.direction,
                     boundary_position=self.boundary.position,
                     confidence=detection[4],
-                    screenshot_filename=screenshot_filename
+                    screenshot_filename=screenshot_filename,
+                    session_id=self.session_id
                 )
 
                 logged_count += 1
@@ -649,6 +725,13 @@ class MonitoringApp:
 
         if sound_failed:
             message += " | Sound failed"
+
+        if logged_count < len(crossings):
+            message += " | Database write failed"
+
+            self.status.set(
+                "Monitoring | Database error"
+            )
 
         self.evidence_text.set(message)
 
@@ -779,15 +862,16 @@ class MonitoringApp:
             self.after_id = None
 
         if self.capture is not None:
-            self.capture.release()
+            capture = self.capture
             self.capture = None
+
+            self.release_capture(capture)
 
         self.preview.configure(
             image="", text=message
         )
 
         self.preview_image = None
-        self.alerted_tracks.clear()
 
         self.people_count.set("People detected: 0")
         self.status.set(message)
@@ -811,7 +895,12 @@ def main():
 
     except (OSError, sqlite3.Error) as error:
         root.withdraw()
-        messagebox.showerror("Database Error", str(error))
+
+        messagebox.showerror(
+            "Database Error",
+            f"Unable to initialize the incident database.\n\n{error}"
+        )
+
         root.destroy()
         return
 
