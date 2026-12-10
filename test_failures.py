@@ -20,7 +20,7 @@ class TestMonitoringFailures(unittest.TestCase):
         self.app.stopping = False
         self.app.session_id = "test-session"
         self.app.source_type = "Webcam"
-        self.app.incident_count = 0
+        self.app.reset_session_counts()
         self.app.pending_alerts = deque()
         self.app.boundary = BoundaryDetector(direction="down")
 

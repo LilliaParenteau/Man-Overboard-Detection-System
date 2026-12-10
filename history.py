@@ -23,7 +23,10 @@ class IncidentHistory(ttk.Frame):
 
         ttk.Label(
             self,
-            text="Previously recorded potential overboard incidents"
+            text=(
+                "Previously recorded potential overboard incidents. "
+                "Track IDs restart for each monitoring session."
+            )
         ).pack(anchor="w", pady=(0, 10))
 
         controls = ttk.Frame(self)
@@ -70,7 +73,7 @@ class IncidentHistory(ttk.Frame):
             ("id", "Incident ID", 80),
             ("timestamp", "Date and Time (UTC)", 180),
             ("session_id", "Session ID", 260),
-            ("track_id", "Track ID", 75),
+            ("track_id", "Session Track ID", 120),
             ("source", "Source", 120),
             ("direction", "Direction", 85),
             ("boundary", "Boundary", 85),

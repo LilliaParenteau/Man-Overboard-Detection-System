@@ -1,3 +1,4 @@
+import sqlite3
 import unittest
 from collections import deque
 from pathlib import Path
@@ -14,7 +15,7 @@ class TestScreenshotPrivacy(unittest.TestCase):
         self.app.pending_alerts = deque()
         self.app.session_id = "test-session"
         self.app.alerted_tracks = {}
-        self.app.incident_count = 0
+        self.app.reset_session_counts()
         self.app.source_type = "Webcam"
         self.app.boundary = BoundaryDetector(direction="down")
 
@@ -27,6 +28,7 @@ class TestScreenshotPrivacy(unittest.TestCase):
             "acknowledge_button",
             "incident_total",
             "evidence_text",
+            "status",
             "database"
         ):
             setattr(self.app, name, Mock())
@@ -150,6 +152,53 @@ class TestScreenshotPrivacy(unittest.TestCase):
 
         self.app.evidence_text.set.assert_called_with(
             "Screenshots: 0/1 | Logged: 1/1"
+        )
+
+
+    def test_separate_simulated_crossings_accumulate_counts(self):
+        self.app.source_type = "Simulation"
+        self.app.record_incidents(None, self.people, [1])
+        second_person = [(2, (10, 10, 20, 20, 0.90))]
+        self.app.record_incidents(None, second_person, [2])
+
+        self.app.evidence_text.set.assert_called_with(
+            "Screenshots: 2/2 | Logged: 2/2"
+        )
+        self.assertEqual(self.snapshot.call_count, 2)
+        self.assertEqual(self.app.database.add_incident.call_count, 2)
+
+    def test_counts_respect_changes_to_screenshot_setting(self):
+        self.app.record_incidents(None, self.people, [1])
+        self.app.save_camera_screenshots.get.return_value = True
+        self.app.record_incidents(None, self.people, [1])
+        self.app.save_camera_screenshots.get.return_value = False
+        self.app.record_incidents(None, self.people, [1])
+
+        self.app.evidence_text.set.assert_called_with(
+            "Screenshots: 1/1 (2 skipped) | Logged: 3/3"
+        )
+        self.snapshot.assert_called_once()
+
+    def test_screenshot_failure_remains_in_session_total(self):
+        self.app.source_type = "Simulation"
+        self.snapshot.side_effect = [OSError("Test write failure"), Path("test.jpg")]
+        self.app.record_incidents(None, self.people, [1])
+        self.app.record_incidents(None, self.people, [1])
+
+        self.app.evidence_text.set.assert_called_with(
+            "Screenshots: 1/2 | Logged: 2/2"
+        )
+
+    def test_database_failure_remains_in_session_total(self):
+        self.app.source_type = "Simulation"
+        self.app.database.add_incident.side_effect = [
+            sqlite3.OperationalError("Test database failure"), None
+        ]
+        self.app.record_incidents(None, self.people, [1])
+        self.app.record_incidents(None, self.people, [1])
+
+        self.app.evidence_text.set.assert_called_with(
+            "Screenshots: 2/2 | Logged: 1/2 | Database write failed"
         )
 
 

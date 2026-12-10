@@ -37,7 +37,7 @@ class MonitoringApp:
         self.source_type = ""
         self.frame_interval = 0
 
-        self.incident_count = 0
+        self.reset_session_counts()
         self.pending_alerts = deque()
         self.session_id = None
         self.demo_previous_boundary = None
@@ -317,7 +317,7 @@ class MonitoringApp:
         self.stopping = False
         self.tracker = PersonTracker()
         self.session_id = uuid4().hex
-        self.incident_count = 0
+        self.reset_session_counts()
 
         if isinstance(source, DemoSource):
             self.capture = source
@@ -625,6 +625,12 @@ class MonitoringApp:
             or self.save_camera_screenshots.get()
         )
 
+    def reset_session_counts(self):
+        self.incident_count = 0
+        self.screenshot_requested_count = 0
+        self.screenshot_saved_count = 0
+        self.logged_count = 0
+
     def record_incidents(self, frame, tracked_people, crossings):
         self.incident_count += len(crossings)
 
@@ -648,7 +654,9 @@ class MonitoringApp:
             sound_failed = True
 
         save_screenshots = self.should_save_snapshot()
-        saved_count = 0
+        if save_screenshots:
+            self.screenshot_requested_count += len(crossings)
+
         logged_count = 0
 
         for track_id, detection in tracked_people:
@@ -664,7 +672,7 @@ class MonitoringApp:
                     )
 
                     screenshot_filename = path.name
-                    saved_count += 1
+                    self.screenshot_saved_count += 1
 
                 except (OSError, cv2.error) as error:
                     print(f"Unable to save screenshot: {error}")
@@ -685,22 +693,32 @@ class MonitoringApp:
             except sqlite3.Error as error:
                 print(f"Unable to record incident: {error}")
 
-        if save_screenshots:
+        self.logged_count += logged_count
+
+        if self.screenshot_requested_count:
             message = (
-                f"Screenshots: {saved_count}/{len(crossings)}"
+                f"Screenshots: {self.screenshot_saved_count}/"
+                f"{self.screenshot_requested_count}"
             )
+            skipped_count = (
+                self.incident_count - self.screenshot_requested_count
+            )
+            if skipped_count:
+                message += f" ({skipped_count} skipped)"
         else:
             message = "Screenshots: disabled"
 
         message += (
-            f" | Logged: {logged_count}/{len(crossings)}"
+            f" | Logged: {self.logged_count}/{self.incident_count}"
         )
 
         if sound_failed:
             message += " | Sound failed"
 
-        if logged_count < len(crossings):
+        if self.logged_count < self.incident_count:
             message += " | Database write failed"
+
+        if logged_count < len(crossings):
             self.status.set("Monitoring | Database error")
 
         self.evidence_text.set(message)

@@ -157,6 +157,9 @@ class TestSessionIntegration(unittest.TestCase):
         records = self.database.get_incidents()
 
         self.assertEqual(len(records), 2)
+        self.app.evidence_text.set.assert_called_with(
+            "Screenshots: 2/2 | Logged: 2/2"
+        )
 
         self.assertTrue(
             all(r["direction"] == "down" for r in records)
@@ -173,6 +176,32 @@ class TestSessionIntegration(unittest.TestCase):
         self.assertEqual(
             list(self.app.pending_alerts), [1, 2]
         )
+
+
+    def test_evidence_counts_reset_for_new_session(self):
+        self.app.start(DemoSource())
+        self.record_incident(1)
+        self.record_incident(2)
+        self.app.acknowledge_alert()
+        self.app.acknowledge_alert()
+        self.app.stop()
+
+        self.app.evidence_text.set.assert_called_with(
+            "Screenshots: 2/2 | Logged: 2/2"
+        )
+        self.app.start(DemoSource())
+        self.assertEqual(self.app.incident_count, 0)
+        self.assertEqual(self.app.screenshot_requested_count, 0)
+        self.assertEqual(self.app.screenshot_saved_count, 0)
+        self.assertEqual(self.app.logged_count, 0)
+        self.app.evidence_text.set.assert_called_with(
+            "No incidents recorded this session"
+        )
+        self.record_incident(1)
+        self.app.evidence_text.set.assert_called_with(
+            "Screenshots: 1/1 | Logged: 1/1"
+        )
+        self.assertEqual(len(self.database.get_incidents()), 3)
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ class TestAlertHandling(unittest.TestCase):
         self.app.session_id = "test-session"
         self.app.alerted_tracks = {}
         self.app.source_type = "Simulation"
-        self.app.incident_count = 0
+        self.app.reset_session_counts()
         self.app.boundary = BoundaryDetector(direction="down")
         self.app.capture = None
         self.app.after_id = None
