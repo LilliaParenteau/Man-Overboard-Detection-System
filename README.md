@@ -248,6 +248,24 @@ Compiled executables and bundled runtime dependencies are not distributed throug
 - unittest
 - PyInstaller
 
+## Physical Prototype Development
+
+The current release represents the completed software phase of a larger hardware-integrated prototype. The physical prototype is in the planning and development phase, with the goal of integrating the existing detection software with low-cost embedded hardware.
+
+The planned prototype consists of:
+
+- Raspberry Pi Zero 2 W for system communication and embedded deployment experiments
+- Arduino Nano for physical input and output control
+- USB camera for live visual monitoring
+- Servo motor for experimental camera positioning
+- LED indicators and an audible buzzer for physical incident alerts
+- Physical acknowledgment and reset buttons
+- Serial communication between the detection software and embedded components
+
+Initial hardware integration will use an existing computer for computer vision processing while the embedded components handle physical controls and alert outputs.
+
+The hardware phase will explore embedded systems integration, hardware-software communication, physical alert mechanisms, and practical deployment considerations.
+
 ## Project Limitations
 
 Person detection and tracking performance depend on camera placement, lighting, visibility, movement, and environmental conditions.
