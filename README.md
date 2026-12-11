@@ -61,11 +61,12 @@ The demonstration uses synthetic detections to exercise the tracking, boundary d
 - Real-time webcam monitoring
 - Prerecorded video analysis
 - Person detection using OpenCV and NanoDet
-- Multi-person tracking with temporary tracking IDs
+- Multi-person tracking with session-specific tracking IDs
 - Configurable horizontal and vertical detection boundaries
 - Direction-specific boundary crossing detection
 - Visual and audible incident alerts
 - Individual alert acknowledgment
+- Cumulative session incident, screenshot, and logging counters
 - SQLite incident history
 - Optional camera and video incident screenshots
 - Review of unlinked incident screenshots
@@ -108,12 +109,25 @@ The demonstration uses a fixed boundary configuration to provide a repeatable si
 
 Boundary adjustments are disabled during the built-in demonstration.
 
+## Monitoring Sessions
+
+Each monitoring session receives a unique session identifier.
+
+Tracking IDs identify temporary person tracks within a session and restart when a new session begins. Individual incident records retain unique database identifiers.
+
+The application displays cumulative incident, screenshot, and database logging totals throughout each monitoring session.
+
+Screenshot totals reflect requested and successfully saved screenshots. Logging totals reflect successfully recorded incidents relative to detected potential incidents.
+
+These counters reset when a new monitoring session begins without removing previously recorded incident history.
+
 ## Incident History
 
 Recorded incidents include:
 
+- Unique incident ID
 - UTC timestamp
-- Tracking ID
+- Session tracking ID
 - Monitoring source
 - Crossing direction
 - Boundary position
@@ -122,6 +136,10 @@ Recorded incidents include:
 - Screenshot filename, when available
 
 The incident history interface allows users to review previously recorded events and open associated screenshots.
+
+Session identifiers distinguish incidents from separate monitoring sessions, even when temporary tracking IDs are repeated.
+
+The application also allows users to review unlinked incident screenshots that may remain after a database write failure.
 
 ## Privacy and Local Storage
 
@@ -141,11 +159,15 @@ Application data is stored under:
 
 The incident database is stored as `incidents.db`, with screenshots saved in the `incidents` subdirectory.
 
+Incident history persists across application restarts and monitoring sessions.
+
+To remove all locally stored incident records and screenshots, close the application and delete the ManOverboardDetection application data folder. The application will initialize new local storage when needed.
+
 Local databases, recordings, incident evidence, and generated build files are excluded from the repository.
 
 ## Automated Testing
 
-The project includes 120 automated test methods covering:
+The project includes 125 automated tests covering:
 
 - Person detection and coordinate conversion
 - Person tracking
@@ -154,6 +176,8 @@ The project includes 120 automated test methods covering:
 - Screenshot handling and privacy controls
 - Alert acknowledgment
 - Monitoring sessions
+- Cumulative screenshot and incident logging counters
+- Session counter resets
 - Video worker behavior
 - Synthetic demonstration
 - Error handling and recovery
@@ -210,6 +234,7 @@ Compiled executables and bundled runtime dependencies are not distributed throug
 | requirements.txt | Runtime dependencies |
 | requirements-build.txt | Optional build dependencies |
 | build_windows.ps1 | Local Windows packaging script |
+| THIRD_PARTY_NOTICES.md | Third-party attribution and licensing information |
 
 ## Technologies
 
